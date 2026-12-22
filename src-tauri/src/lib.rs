@@ -3,8 +3,11 @@ use std::str::FromStr;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
-use std::sync::Mutex;
 use tauri::{Emitter, Manager};
+
+mod island;
+
+pub(crate) const NO_TEXT: &str = "(nenhum texto encontrado)";
 
 #[cfg(windows)]
 pub mod win_ocr {
@@ -123,8 +126,6 @@ pub mod win_ocr {
 }
 
 
-static LAST_OCR_RESULT: Mutex<String> = Mutex::new(String::new());
-
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct AppSettings {
     pub deepl_api_key: String,
@@ -135,6 +136,13 @@ pub struct AppSettings {
     pub selection_shortcut: String,
     pub ocr_mode: String, // "online" ou "local"
     pub gemini_api_key: String,
+    /// Segundos em que a ilha de tradução fica visível.
+    #[serde(default = "default_island_duration")]
+    pub island_duration: u32,
+}
+
+fn default_island_duration() -> u32 {
+    15
 }
 
 fn default_selection_shortcut() -> String {
@@ -161,6 +169,7 @@ impl Default for AppSettings {
             selection_shortcut: "Ctrl+Shift+D".to_string(),
             ocr_mode: "local".to_string(),
             gemini_api_key: String::new(),
+            island_duration: default_island_duration(),
         }
     }
 }
@@ -228,22 +237,44 @@ fn load_settings(app: tauri::AppHandle) -> AppSettings {
     }
 }
 
-#[tauri::command]
-fn save_settings(app: tauri::AppHandle, settings: AppSettings) {
-    let path = settings_path(&app);
-    let json = serde_json::to_string_pretty(&settings).unwrap();
-    fs::write(&path, json).unwrap();
+/// A interface grava "Win", mas o parser do plugin só reconhece "Super".
+fn parse_shortcut(value: &str) -> Option<Shortcut> {
+    Shortcut::from_str(&value.replace("Win", "Super")).ok()
+}
 
+/// Registra os atalhos globais e retorna os campos que o sistema recusou.
+fn register_shortcuts(app: &tauri::AppHandle, settings: &AppSettings) -> Vec<String> {
     let _ = app.global_shortcut().unregister_all();
-    if let Ok(shortcut) = Shortcut::from_str(&settings.shortcut) {
-        if let Err(e) = app.global_shortcut().register(shortcut) {
-            eprintln!("Erro ao registrar atalho de recorte: {}", e);
+    let mut failed = Vec::new();
+    for (field, value) in [
+        ("shortcut", &settings.shortcut),
+        ("selection_shortcut", &settings.selection_shortcut),
+    ] {
+        let registered = parse_shortcut(value)
+            .map(|s| app.global_shortcut().register(s).is_ok())
+            .unwrap_or(false);
+        if !registered {
+            eprintln!("Erro ao registrar atalho {}: {}", field, value);
+            failed.push(field.to_string());
         }
     }
-    if let Ok(sel_shortcut) = Shortcut::from_str(&settings.selection_shortcut) {
-        if let Err(e) = app.global_shortcut().register(sel_shortcut) {
-            eprintln!("Erro ao registrar atalho de seleção: {}", e);
-        }
+    failed
+}
+
+#[tauri::command]
+fn save_settings(app: tauri::AppHandle, settings: AppSettings) -> Result<Vec<String>, String> {
+    let json = serde_json::to_string_pretty(&settings).map_err(|e| e.to_string())?;
+    fs::write(settings_path(&app), json).map_err(|e| e.to_string())?;
+    Ok(register_shortcuts(&app, &settings))
+}
+
+/// Suspende os atalhos globais enquanto a tela de configurações grava uma nova combinação.
+#[tauri::command]
+fn pause_shortcuts(app: tauri::AppHandle, paused: bool) {
+    if paused {
+        let _ = app.global_shortcut().unregister_all();
+    } else {
+        register_shortcuts(&app, &load_settings(app.clone()));
     }
 }
 
@@ -266,33 +297,78 @@ fn show_window(app: tauri::AppHandle) {
 #[tauri::command]
 fn close_overlay_windows(app: tauri::AppHandle) {
     let _ = app.emit("reset-overlay", ());
-    let labels: Vec<String> = app
-        .webview_windows()
-        .keys()
-        .filter(|l| l.starts_with("overlay"))
-        .cloned()
-        .collect();
-    for label in labels {
-        if let Some(window) = app.get_webview_window(&label) {
+    for (label, window) in app.webview_windows() {
+        if label.starts_with("overlay") {
             let _ = window.hide();
         }
     }
 }
 
+/// Mostra a seleção sem flick: a tela é limpa e escondida antes da janela aparecer, e só então
+/// faz o fade-in. Sem isso, o último quadro (com a seleção anterior) piscava antes do redesenho.
+fn show_overlays(app: &tauri::AppHandle) {
+    let _ = app.emit("reset-overlay", ());
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(60));
+        for (label, window) in app.webview_windows() {
+            if label.starts_with("overlay") {
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+        }
+        let _ = app.emit("overlay-ready", ());
+    });
+}
+
+/// Fecha a seleção e entrega a área à ilha, que extrai e traduz o texto.
 #[tauri::command]
-fn read_clipboard() -> Result<String, String> {
-    let mut clipboard = arboard::Clipboard::new().map_err(|e| format!("Falha ao acessar área de transferência: {}", e))?;
-    let text = clipboard.get_text().unwrap_or_default();
-    Ok(text)
+fn start_capture(app: tauri::AppHandle, x: i32, y: i32, w: i32, h: i32) {
+    close_overlay_windows(app.clone());
+    island::start(&app, island::Source::Area { x, y, w, h });
+}
+
+fn clipboard_text() -> Result<String, String> {
+    let mut clipboard = arboard::Clipboard::new()
+        .map_err(|e| format!("Falha ao acessar área de transferência: {}", e))?;
+    match clipboard.get_text() {
+        Ok(text) => Ok(text.trim().to_string()),
+        Err(arboard::Error::ContentNotAvailable) => Ok(String::new()),
+        Err(e) => Err(format!("Falha ao ler área de transferência: {}", e)),
+    }
 }
 
 #[tauri::command]
 fn copy_to_clipboard(text: String) -> Result<(), String> {
-    if let Ok(mut clipboard) = arboard::Clipboard::new() {
-        let _ = clipboard.set_text(&text);
+    arboard::Clipboard::new()
+        .and_then(|mut clipboard| clipboard.set_text(text))
+        .map_err(|e| format!("Falha ao copiar: {}", e))
+}
+
+/// Junta as linhas de cada parágrafo, para que a quebra visual não corte frases na tradução.
+fn unwrap_lines(text: &str) -> String {
+    let mut paragraphs: Vec<Vec<&str>> = vec![Vec::new()];
+    for line in text.lines().map(str::trim) {
+        if line.is_empty() {
+            paragraphs.push(Vec::new());
+        } else if let Some(paragraph) = paragraphs.last_mut() {
+            paragraph.push(line);
+        }
     }
-    println!("📋 Copiado para o clipboard ({} caracteres)", text.len());
-    Ok(())
+    paragraphs
+        .iter()
+        .filter(|p| !p.is_empty())
+        .map(|p| p.join(" "))
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+/// Limita a espera para que a queda de um serviço passe logo ao próximo.
+fn translation_client() -> reqwest::blocking::Client {
+    reqwest::blocking::Client::builder()
+        .timeout(std::time::Duration::from_secs(12))
+        .build()
+        .unwrap_or_default()
 }
 
 fn translate_text(text: &str, deepl_key: &str, gemini_key: &str, target_lang: &str) -> Result<String, String> {
@@ -315,7 +391,7 @@ fn translate_text(text: &str, deepl_key: &str, gemini_key: &str, target_lang: &s
             other => other.split('-').next().unwrap_or(other).to_string(),
         };
 
-        let client = reqwest::blocking::Client::new();
+        let client = translation_client();
         let res = client
             .post("https://api-free.deepl.com/v2/translate")
             .header("Authorization", format!("DeepL-Auth-Key {}", deepl_key))
@@ -343,7 +419,7 @@ fn translate_text(text: &str, deepl_key: &str, gemini_key: &str, target_lang: &s
     }
 
     {
-        let client = reqwest::blocking::Client::new();
+        let client = translation_client();
         let tl = target_lang.to_lowercase().split('-').next().unwrap_or("en").to_string();
         let url = format!(
             "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl={}&dt=t&q={}",
@@ -373,7 +449,7 @@ fn translate_text(text: &str, deepl_key: &str, gemini_key: &str, target_lang: &s
     }
 
     if !gemini_key.is_empty() {
-        let client = reqwest::blocking::Client::new();
+        let client = translation_client();
         let prompt = format!("Traduza o seguinte texto para o idioma '{}'. Retorne APENAS a tradução final, sem aspas, sem explicações:\n\n{}", target_lang, trimmed);
         
         let models = ["gemini-2.5-flash", "gemini-1.5-flash"];
@@ -411,32 +487,44 @@ fn translate_text(text: &str, deepl_key: &str, gemini_key: &str, target_lang: &s
     Err("Todas as APIs de tradução falharam.".to_string())
 }
 
+fn translate_and_store(app: &tauri::AppHandle, text: &str, target_lang: &str) -> Result<String, String> {
+    let settings = load_settings(app.clone());
+    let original = unwrap_lines(text);
+    let translated = translate_text(
+        &original,
+        &settings.deepl_api_key,
+        &settings.gemini_api_key,
+        target_lang,
+    )?
+    .trim()
+    .to_string();
+
+    if !original.is_empty() && !translated.is_empty() {
+        save_history_item(
+            app,
+            HistoryItem {
+                id: chrono::Local::now().timestamp_millis().to_string(),
+                timestamp: chrono::Local::now().format("%d/%m/%Y %H:%M").to_string(),
+                original_text: original,
+                translated_text: translated.clone(),
+                ocr_lang: settings.ocr_lang,
+                target_lang: target_lang.to_string(),
+            },
+        );
+    }
+    Ok(translated)
+}
+
+/// Assíncrono: a rede não pode ocupar a thread principal, que também move as janelas.
 #[tauri::command]
-fn translate_text_cmd(
+async fn translate_text_cmd(
     app: tauri::AppHandle,
     text: String,
-    target_lang: Option<String>,
+    target_lang: String,
 ) -> Result<String, String> {
-    let settings = load_settings(app.clone());
-    let lang = target_lang.unwrap_or(settings.translate_to);
-    let result = translate_text(&text, &settings.deepl_api_key, &settings.gemini_api_key, &lang)?;
-    
-    // Salva no histórico se não for vazio
-    let original_trimmed = text.trim();
-    let result_trimmed = result.trim();
-    if !original_trimmed.is_empty() && !result_trimmed.is_empty() {
-        let item = HistoryItem {
-            id: chrono::Local::now().timestamp_millis().to_string(),
-            timestamp: chrono::Local::now().format("%d/%m/%Y %H:%M").to_string(),
-            original_text: original_trimmed.to_string(),
-            translated_text: result_trimmed.to_string(),
-            ocr_lang: settings.ocr_lang,
-            target_lang: lang,
-        };
-        save_history_item(&app, item);
-    }
-
-    Ok(result)
+    tauri::async_runtime::spawn_blocking(move || translate_and_store(&app, &text, &target_lang))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 fn capture_area_to_png_bytes(x: i32, y: i32, w: i32, h: i32) -> Result<Vec<u8>, String> {
@@ -561,39 +649,16 @@ fn run_ocr_online(image_bytes: &[u8], api_key: &str) -> Result<String, String> {
     Err(last_error)
 }
 
-#[tauri::command]
-fn capture_and_ocr(
-    app: tauri::AppHandle,
-    x: i32,
-    y: i32,
-    w: i32,
-    h: i32,
-    lang: Option<String>,
-) -> Result<String, String> {
-    let png_bytes = capture_area_to_png_bytes(x, y, w, h)?;
-    let settings = load_settings(app.clone());
-    let ocr_lang = lang.unwrap_or(settings.ocr_lang);
-
-    let text = if settings.ocr_mode == "online" {
+/// Extrai o texto da imagem com o motor escolhido nas configurações.
+fn recognize(png_bytes: &[u8], settings: &AppSettings) -> Result<String, String> {
+    if settings.ocr_mode == "online" {
         if settings.gemini_api_key.is_empty() {
-            return Err(
-                "Gemini API Key não configurada. Vá em Configurações > OCR > Chave da API."
-                    .to_string(),
-            );
+            return Err("Gemini API Key não configurada".to_string());
         }
-        run_ocr_online(&png_bytes, &settings.gemini_api_key)?
+        run_ocr_online(png_bytes, &settings.gemini_api_key)
     } else {
-        #[cfg(windows)]
-        {
-            win_ocr::run_windows_ocr(&png_bytes, Some(&ocr_lang))?
-        }
-        #[cfg(not(windows))]
-        {
-            return Err("OCR local suportado atualmente apenas no Windows".to_string());
-        }
-    };
-
-    Ok(text)
+        win_ocr::run_windows_ocr(png_bytes, Some(&settings.ocr_lang))
+    }
 }
 
 #[tauri::command]
@@ -608,67 +673,6 @@ fn get_available_ocr_languages() -> Vec<win_ocr::OcrLanguageInfo> {
     }
 }
 
-#[tauri::command]
-fn show_result_window(app: tauri::AppHandle, text: String) {
-    if let Ok(mut last) = LAST_OCR_RESULT.lock() {
-        *last = text;
-    }
-    if let Some(window) = app.get_webview_window("result") {
-        let _ = window.show();
-        let _ = window.set_focus();
-        return;
-    }
-    let _ =
-        tauri::WebviewWindowBuilder::new(&app, "result", tauri::WebviewUrl::App("/result".into()))
-            .inner_size(520.0, 640.0)
-            .min_inner_size(400.0, 400.0)
-            .resizable(true)
-            .decorations(true)
-            .center()
-            .title("Snipp - Resultado")
-            .build();
-}
-
-#[tauri::command]
-fn get_last_ocr_result() -> String {
-    LAST_OCR_RESULT.lock().unwrap().clone()
-}
-
-#[tauri::command]
-fn close_result_window(app: tauri::AppHandle) {
-    if let Some(window) = app.get_webview_window("result") {
-        let _ = window.close();
-    }
-}
-
-#[tauri::command]
-fn show_result(app: tauri::AppHandle, text: String) {
-    if let Ok(mut last) = LAST_OCR_RESULT.lock() {
-        *last = text;
-    }
-    for label in app.webview_windows().keys() {
-        if label.starts_with("overlay-") {
-            if let Some(window) = app.get_webview_window(label) {
-                let _ = window.close();
-            }
-        }
-    }
-    if let Some(window) = app.get_webview_window("result") {
-        let _ = window.show();
-        let _ = window.set_focus();
-        return;
-    }
-    let _ =
-        tauri::WebviewWindowBuilder::new(&app, "result", tauri::WebviewUrl::App("/result".into()))
-            .inner_size(520.0, 640.0)
-            .min_inner_size(400.0, 400.0)
-            .resizable(true)
-            .decorations(true)
-            .center()
-            .title("Snipp - Resultado")
-            .build();
-}
-
 pub fn run() {
     tauri::Builder::default()
         .plugin(
@@ -676,26 +680,15 @@ pub fn run() {
                 .with_handler(|app, shortcut, event| {
                     if event.state() == ShortcutState::Pressed {
                         let settings = load_settings(app.clone());
-                        let target_sel = Shortcut::from_str(&settings.selection_shortcut).ok();
+                        let target_sel = parse_shortcut(&settings.selection_shortcut);
 
                         if Some(shortcut) == target_sel.as_ref() {
-                            println!("📝 Atalho de Tradução Direta de Seleção detectado!");
-                            let _ = app.emit("translate-selection", ());
-                            for (label, window) in app.webview_windows() {
-                                if label.starts_with("overlay") {
-                                    let _ = window.show();
-                                    let _ = window.set_focus();
-                                }
-                            }
+                            close_overlay_windows(app.clone());
+                            island::start(app, island::Source::Clipboard);
                         } else {
                             println!("🎯 Atalho de Recorte detectado! Exibindo overlay...");
-                            let _ = app.emit("reset-overlay", ());
-                            for (label, window) in app.webview_windows() {
-                                if label.starts_with("overlay") {
-                                    let _ = window.show();
-                                    let _ = window.set_focus();
-                                }
-                            }
+                            island::dismiss(app);
+                            show_overlays(app);
                         }
                     }
                 })
@@ -707,8 +700,9 @@ pub fn run() {
             let saved = load_settings(app.handle().clone());
 
             if let Some(window) = app.get_webview_window("main") {
-                let _ = window.set_size(tauri::LogicalSize::new(480.0, 640.0));
-                let _ = window.set_resizable(false);
+                let _ = window.set_size(tauri::LogicalSize::new(860.0, 640.0));
+                let _ = window.set_min_size(Some(tauri::LogicalSize::new(560.0, 480.0)));
+                let _ = window.set_title("Snipp");
                 let _ = window.center();
                 let _ = window.show();
                 let _ = window.set_focus();
@@ -749,6 +743,8 @@ pub fn run() {
                 }
             }
 
+            island::create(app.handle())?;
+
             let show = tauri::menu::MenuItem::with_id(app, "show", "Abrir Janela", true, None::<&str>)?;
             let quit = tauri::menu::MenuItem::with_id(app, "quit", "Sair", true, None::<&str>)?;
             let menu = tauri::menu::Menu::with_items(app, &[&show, &quit])?;
@@ -773,12 +769,7 @@ pub fn run() {
                 })
                 .build(app)?;
 
-            if let Ok(shortcut) = Shortcut::from_str(&saved.shortcut) {
-                let _ = app.handle().global_shortcut().register(shortcut);
-            }
-            if let Ok(sel_shortcut) = Shortcut::from_str(&saved.selection_shortcut) {
-                let _ = app.handle().global_shortcut().register(sel_shortcut);
-            }
+            register_shortcuts(app.handle(), &saved);
 
             Ok(())
         })
@@ -788,18 +779,42 @@ pub fn run() {
             log_coords,
             load_settings,
             save_settings,
+            pause_shortcuts,
             translate_text_cmd,
-            capture_and_ocr,
-            show_result_window,
-            get_last_ocr_result,
-            close_result_window,
-            show_result,
+            start_capture,
+            island::get_island_state,
+            island::set_island_area,
+            island::hide_island,
+            island::cancel_island,
             get_available_ocr_languages,
             copy_to_clipboard,
-            read_clipboard,
             get_history,
             clear_history,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unwrap_lines_joins_lines_and_keeps_paragraphs() {
+        assert_eq!(unwrap_lines("uma frase\r\nquebrada\n\n\n outro \nparágrafo\n"), "uma frase quebrada\n\noutro parágrafo");
+        assert_eq!(unwrap_lines("  \n "), "");
+    }
+
+    #[test]
+    fn old_settings_get_default_island_duration() {
+        let json = r#"{"deepl_api_key":"","ocr_lang":"auto","translate_to":"fr-FR","shortcut":"Ctrl+Shift+S","ocr_mode":"local","gemini_api_key":""}"#;
+        let settings: AppSettings = serde_json::from_str(json).unwrap();
+        assert_eq!(settings.island_duration, 15);
+        assert_eq!(settings.translate_to, "fr-FR");
+    }
+
+    #[test]
+    fn win_shortcuts_are_parsed() {
+        assert!(parse_shortcut("Ctrl+Win+S").is_some());
+    }
 }
