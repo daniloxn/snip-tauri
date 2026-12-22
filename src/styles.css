@@ -1,4 +1,4 @@
-/* Snipp: paleta neutra (zinc). Cor só aparece em estados: sucesso, aviso e erro. */
+/* SnipTranslate: paleta neutra (zinc). Cor só aparece em estados: sucesso, aviso e erro. */
 :root {
   --bg: #fafafa;
   --bg-side: #f4f4f5;
@@ -114,6 +114,10 @@ button:disabled {
   padding: 0 10px 20px;
   font-size: 16px;
   font-weight: 600;
+}
+
+.brand > svg {
+  flex-shrink: 0;
 }
 
 .sidebar nav {

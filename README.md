@@ -1,4 +1,4 @@
-<h1 align="center">Snipp</h1>
+<h1 align="center">SnipTranslate</h1>
 
 <p align="center">
   <strong>Capture text anywhere on your screen and translate it in place.</strong>
@@ -22,15 +22,15 @@
   <a href="#architecture">Architecture</a>
 </p>
 
-![Snipp's floating translation island showing a Brazilian Portuguese translation and the original English text over a sample document](docs/screenshots/translation.png)
+![SnipTranslate's floating translation island showing a Brazilian Portuguese translation and the original English text over a sample document](docs/screenshots/translation.png)
 
 ## About
 
-**Snipp** (Snip-Tauri) is a Windows desktop utility for reading text from screenshots and translating copied text. It is designed for people who regularly encounter content in other languages, whether in documents, games, videos, images, or applications that make text difficult to select.
+**SnipTranslate** is a Windows desktop utility for reading text from screenshots and translating copied text. It is designed for people who regularly encounter content in other languages, whether in documents, games, videos, images, or applications that make text difficult to select.
 
 Press a global keyboard shortcut, select a region of the screen, and read the translation in a floating panel at the top of your monitor. Native Windows optical character recognition (OCR), optional Gemini-powered OCR, and several translation providers support the same workflow from capture to result.
 
-Snipp stays available in the system tray between translations. The application interface is currently in Brazilian Portuguese.
+SnipTranslate stays available in the system tray between translations. The application interface is currently in Brazilian Portuguese.
 
 ## Features
 
@@ -56,26 +56,28 @@ Snipp stays available in the system tray between translations. The application i
 
 ### Download
 
-Visit the [GitHub Releases page](https://github.com/daniloxn/snip-tauri/releases) and download one of the Windows installers.
+Visit the [GitHub Releases page](https://github.com/daniloxn/snip-tauri/releases) and download one of the Windows installers. The published v0.1.0 release predates the rename to SnipTranslate and uses the original installer filenames.
 
 | Installer | Format |
 | --- | --- |
 | `snip-v0_0.1.0_x64-setup.exe` | NSIS guided installer |
 | `snip-v0_0.1.0_x64_en-US.msi` | Windows Installer package |
 
-Run your preferred installer and open Snipp from Windows. The installer and package names use the internal product name `snip-v0`.
+Run your preferred installer and open the application from Windows. The current source code builds installers with the SnipTranslate product name.
+
+The renamed NSIS installer may appear as a separate entry in Windows Installed Apps alongside the original package. SnipTranslate retains the existing settings directory and MSI upgrade identifier.
 
 See the [v0.1.0 release notes](docs/releases/v0.1.0.md) for release highlights and installer checksums. The current installers are unsigned.
 
 ## Quick start
 
-1. Open Snipp and select your preferred target language under **Geral** (General).
+1. Open SnipTranslate and select your preferred target language under **Geral** (General).
 2. Leave **Windows** selected under text recognition to use local OCR, or configure Gemini for online recognition.
 3. Press <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>S</kbd> and drag a rectangle around the text you want to translate.
-4. Release the mouse button. Snipp reads the selected region and presents the result in the floating island.
+4. Release the mouse button. SnipTranslate reads the selected region and presents the result in the floating island.
 5. Use **Copiar** (Copy) to copy the translation or original text, or select another language in the island.
 
-To translate text you can already select, copy it with <kbd>Ctrl</kbd> + <kbd>C</kbd>, then press <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>D</kbd>. Snipp reads the text from the clipboard and skips OCR.
+To translate text you can already select, copy it with <kbd>Ctrl</kbd> + <kbd>C</kbd>, then press <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>D</kbd>. SnipTranslate reads the text from the clipboard and skips OCR.
 
 ### Default shortcuts
 
@@ -85,7 +87,7 @@ To translate text you can already select, copy it with <kbd>Ctrl</kbd> + <kbd>C<
 | <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>D</kbd> | Translate copied text |
 | <kbd>Esc</kbd> | Cancel the capture or close the focused translation island |
 
-You can change both global shortcuts under **Atalhos** (Shortcuts). Closing the settings window keeps Snipp running in the tray. Double-click the tray icon or choose **Abrir Janela** (Open window) to return to settings, and choose **Sair** (Exit) to quit.
+You can change both global shortcuts under **Atalhos** (Shortcuts). Closing the settings window keeps SnipTranslate running in the tray. Double-click the tray icon or choose **Abrir Janela** (Open window) to return to settings, and choose **Sair** (Exit) to quit.
 
 ## Screenshots
 
@@ -126,12 +128,12 @@ The automatic Windows OCR setting uses the recognition languages available in th
 
 ### Translation providers
 
-Snipp tries the following services in order. If a request fails, it advances to the next available provider.
+SnipTranslate tries the following services in order. If a request fails, it advances to the next available provider.
 
 | Priority | Provider | Configuration |
 | --- | --- | --- |
 | 1 | [DeepL API Free](https://www.deepl.com/pro-api) | Optional API key, used as the preferred translator when configured |
-| 2 | Google Translate | Uses the public translation endpoint, with no key configured in Snipp |
+| 2 | Google Translate | Uses the public translation endpoint, with no key configured in SnipTranslate |
 | 3 | [Google Gemini](https://aistudio.google.com/apikey) | Optional Gemini API key, used as the final translation fallback |
 
 The default workflow uses Windows OCR and Google Translate. Open **Chaves de API** (API keys) to configure DeepL or Gemini, then save your changes. Gemini is required when the online OCR engine is selected.
@@ -158,7 +160,7 @@ The target language selector offers Brazilian Portuguese, US English, Spanish, F
 
 Screen captures are processed in memory. With Windows OCR enabled, recognition stays on the device. The resulting text is sent to the selected online translation service. With Gemini OCR enabled, the captured image is sent to Google for recognition.
 
-Settings and history are stored as JSON in the Tauri application configuration directory, typically `%APPDATA%\com.danil.snip-v0\` on Windows.
+Settings and history are stored as JSON in the Tauri application configuration directory, typically `%APPDATA%\com.danil.snip-v0\` on Windows. The existing application identifier is retained so saved settings and translation history remain accessible after the rename.
 
 | File | Contents |
 | --- | --- |
@@ -219,12 +221,12 @@ The default Windows x64 outputs are located in:
 
 ```text
 src-tauri/target/release/
-├── snip-v0.exe
+├── sniptranslate.exe
 └── bundle/
     ├── msi/
-    │   └── snip-v0_0.1.0_x64_en-US.msi
+    │   └── SnipTranslate_0.1.0_x64_en-US.msi
     └── nsis/
-        └── snip-v0_0.1.0_x64-setup.exe
+        └── SnipTranslate_0.1.0_x64-setup.exe
 ```
 
 ### Other development commands
@@ -314,7 +316,7 @@ The tree shows the main files for the current desktop workflow. The generated fr
 
 | Issue | What to try |
 | --- | --- |
-| The keyboard shortcut does nothing | Make sure Snipp is running in the system tray. Choose another combination if Windows or another app owns the shortcut. |
+| The keyboard shortcut does nothing | Make sure SnipTranslate is running in the system tray. Choose another combination if Windows or another app owns the shortcut. |
 | The capture contains no recognized text | Select a clearer region, check the installed Windows OCR language, or try Gemini OCR with a configured key. |
 | The result contains original text but the translation failed | Check your internet connection and provider availability. Retry from the island or select another target language. |
 | Gemini OCR fails | Check the API key, quota, and available Gemini models. |
@@ -322,7 +324,7 @@ The tree shows the main files for the current desktop workflow. The generated fr
 
 ## Contributing
 
-Bug reports, feature suggestions, and pull requests are welcome. When reporting a capture or translation issue, include the Snipp version, Windows version, display scaling, selected OCR engine, and steps to reproduce. Use sample text and omit API keys and sensitive content.
+Bug reports, feature suggestions, and pull requests are welcome. When reporting a capture or translation issue, include the SnipTranslate version, Windows version, display scaling, selected OCR engine, and steps to reproduce. Use sample text and omit API keys and sensitive content.
 
 - [Open an issue](https://github.com/daniloxn/snip-tauri/issues)
 - [Browse pull requests](https://github.com/daniloxn/snip-tauri/pulls)

@@ -695,14 +695,14 @@ pub fn run() {
                 .build(),
         )
         .setup(|app| {
-            println!("🚀 Inicializando Snip-Tauri com Windows.Media.Ocr nativo...");
+            println!("🚀 Inicializando SnipTranslate com Windows.Media.Ocr nativo...");
 
             let saved = load_settings(app.handle().clone());
 
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.set_size(tauri::LogicalSize::new(860.0, 640.0));
                 let _ = window.set_min_size(Some(tauri::LogicalSize::new(560.0, 480.0)));
-                let _ = window.set_title("Snipp");
+                let _ = window.set_title("SnipTranslate");
                 let _ = window.center();
                 let _ = window.show();
                 let _ = window.set_focus();
@@ -729,6 +729,7 @@ pub fn run() {
                         &label,
                         tauri::WebviewUrl::App("/overlay".into()),
                     )
+                    .title("SnipTranslate")
                     .position(pos.x as f64, pos.y as f64)
                     .inner_size(size.width as f64, size.height as f64)
                     .transparent(true)
@@ -751,6 +752,7 @@ pub fn run() {
 
             tauri::tray::TrayIconBuilder::new()
                 .icon(app.default_window_icon().unwrap().clone())
+                .tooltip("SnipTranslate")
                 .menu(&menu)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "show" => {

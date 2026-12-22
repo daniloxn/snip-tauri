@@ -2,5 +2,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    snip_v0_lib::run()
+    sniptranslate_lib::run()
 }

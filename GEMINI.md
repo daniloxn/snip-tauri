@@ -1,4 +1,4 @@
-# Snip-Tauri — Diretrizes e Segundo Cérebro
+# SnipTranslate — Diretrizes e Segundo Cérebro
 
 Este projeto está documentado detalhadamente no **Segundo Cérebro (Obsidian)**:
 `C:\Users\danil\Documents\Second Brain\01_PROJETOS\Snip-Tauri\`

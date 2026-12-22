@@ -63,7 +63,7 @@ pub enum Source {
 
 pub fn create(app: &AppHandle) -> tauri::Result<()> {
     tauri::WebviewWindowBuilder::new(app, LABEL, tauri::WebviewUrl::App("/island".into()))
-        .title("Snipp")
+        .title("SnipTranslate")
         .inner_size(WINDOW_SIZE.0, WINDOW_SIZE.1)
         .transparent(true)
         .decorations(false)

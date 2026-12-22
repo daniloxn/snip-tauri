@@ -145,7 +145,7 @@ export default function SettingsPage() {
       <aside className="sidebar">
         <div className="brand">
           <LogoIcon size={20} />
-          <span>Snipp</span>
+          <span>SnipTranslate</span>
         </div>
         <nav aria-label="Seções das configurações">
           {TABS.map((t) => (
@@ -185,7 +185,7 @@ export default function SettingsPage() {
 
           {draft && tab === "shortcuts" && (
             <>
-              <PageHeader title="Atalhos">Funcionam em qualquer programa, com o Snipp aberto na bandeja.</PageHeader>
+              <PageHeader title="Atalhos">Funcionam em qualquer programa, com o SnipTranslate aberto na bandeja.</PageHeader>
               <section className="group">
                 <ShortcutField
                   label="Capturar área da tela"
@@ -208,7 +208,7 @@ export default function SettingsPage() {
           {draft && tab === "keys" && (
             <>
               <PageHeader title="Chaves de API">
-                Opcionais. Sem nenhuma chave, o Snipp traduz pelo Google Tradutor.
+                Opcionais. Sem nenhuma chave, o SnipTranslate traduz pelo Google Tradutor.
               </PageHeader>
               <section className="group">
                 <ApiKeyField
@@ -307,7 +307,7 @@ function GeneralTab({
 
   return (
     <>
-      <PageHeader title="Geral">Como o Snipp lê e traduz o que você captura.</PageHeader>
+      <PageHeader title="Geral">Como o SnipTranslate lê e traduz o que você captura.</PageHeader>
 
       <section className="group" aria-labelledby={`${id}-lang`}>
         <h2 id={`${id}-lang`}>Idiomas</h2>
